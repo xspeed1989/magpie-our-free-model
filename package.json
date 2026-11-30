@@ -1,0 +1,25 @@
+{
+  "name": "magpie-our-free-model",
+  "version": "0.1.0",
+  "description": "Two keyless free lanes in Magpie: OpenCode's public gateway and Kilo's free pool. No account, no key.",
+  "type": "module",
+  "main": "./magpie.mjs",
+  "exports": { ".": "./magpie.mjs" },
+  "files": ["magpie.mjs", "opencode.mjs", "kilo.mjs", "assets.mjs", "prompt.txt", "tools.json", "README.md", "LICENSE"],
+  "keywords": ["magpie", "opencode", "kilo", "free", "keyless"],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/xspeed1989/magpie-our-free-model.git" },
+  "magpie": {
+    "icon": "https://opencode.ai/favicon-v3.ico",
+    "maxConcurrency": 2,
+    "options": {
+      "opencodeBase": "https://opencode.ai",
+      "kiloBase": "https://ai-gateway.kilo.ai/api/v1",
+      "opencodeVersion": "2.2.5",
+      "timeoutMs": 300000
+    }
+  }
+}
