@@ -17,6 +17,7 @@ export const BASE = {
   maxConcurrency: 2,
 };
 
+/** The EAC lane's own switch, read here so a page can show whether a token is kept. */
 export const SWITCHES = ["opencodeOn", "kiloOn", "eacOn", "tools", "latestVersion"];
 
 /** What is in force with nothing saved: both lanes on, OpenCode's own client shape. */

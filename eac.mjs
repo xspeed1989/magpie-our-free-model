@@ -283,10 +283,15 @@ export function eacLane({ userToken, timeoutMs = 300000 } = {}) {
       headers.delete("content-length");
       headers.delete("content-encoding");
       if (needsSignIn(text)) {
+        // the gateway says which: `missing` is nobody signed in, `unknown` is
+        // a token it doesn't take any more (the account unstared the repo)
+        const stale = /"reason"\s*:\s*"unknown"/.test(text);
         return new Response(
           JSON.stringify({
             error: {
-              message: "EAC models need a GitHub sign-in: Providers → Our Free Model → Sign in → EAC (GitHub + Star).",
+              message: stale
+                ? "EAC doesn't take the GitHub token kept for it any more (the star may be gone): sign in again at Providers → Our Free Model → Sign in → EAC."
+                : "EAC models need a GitHub sign-in: Providers → Our Free Model → Sign in → EAC (GitHub + Star).",
               type: "invalid_request_error",
             },
           }),
