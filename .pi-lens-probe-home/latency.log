@@ -1,4 +1,0 @@
-{"type":"phase","filePath":"<pi-lens>","phase":"extension_loaded","ageMs":509,"metadata":{"loadedFrom":"dist"},"ts":"2026-11-30T12:19:05.985Z","pid":1924292,"turnId":"turn:0"}
-{"type":"phase","filePath":"<pi-lens>","phase":"host_boot","ageMs":491,"metadata":{"loadedFrom":"dist","evaluationOrdinal":1},"ts":"2026-11-30T12:19:05.985Z","pid":1924292,"turnId":"turn:0"}
-{"type":"phase","filePath":"<pi-lens>","phase":"extension_eval","durationMs":18,"metadata":{"loadedFrom":"dist"},"ts":"2026-11-30T12:19:05.985Z","pid":1924292,"turnId":"turn:0"}
-{"type":"phase","phase":"ast_grep_rules_resolved","filePath":"/home/allen/.pi/agent/npm/node_modules/pi-lens/rules","durationMs":0,"metadata":{"status":"healthy","entryCount":301},"ts":"2026-11-30T12:19:05.986Z","pid":1924292,"turnId":"turn:0"}
