@@ -1,6 +1,6 @@
 # magpie-our-free-model
 
-Our Free Model: one [Magpie](https://github.com/yetone/magpie) provider with two keyless lanes behind it — no account, no card, no key. OpenCode's public gateway and Kilo's free pool. A Magpie port of [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model) (MIT), cut down to the two lanes that need no vendor account.
+Our Free Model: one [Magpie](https://github.com/yetone/magpie) provider with three free lanes behind it — no card, no key. OpenCode's public gateway, Kilo's free pool, and EAC's co-paid gateway (that last one unlocked by a GitHub sign-in and a star). A Magpie port of [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model) (MIT).
 
 ## Install
 
@@ -8,7 +8,12 @@ Our Free Model: one [Magpie](https://github.com/yetone/magpie) provider with two
 magpie plugin add github:xspeed1989/magpie-our-free-model
 ```
 
-Then **Providers → Our Free Model → Sign in**: the free method asks for nothing and is done at once. One provider, `our-free-model`, serves both lanes; each model names its lane in its id, `kilo/kilo-auto/free` or `opencode/big-pickle`.
+Then **Providers → Our Free Model → Sign in**, and pick one:
+
+- **免密免费（无 Key，直接启用）** — asks for nothing, done at once. Kilo and OpenCode answer anyone.
+- **EAC（GitHub 登录 + Star 解锁）** — opens the gateway's GitHub sign-in; authorize it, star the repository it names, and the sign-in finishes on its own. EAC's models need this token on every turn.
+
+One provider, `our-free-model`, serves all three; each model names its lane in its id — `eac/moonshotai/kimi-k3.1-pro`, `kilo/kilo-auto/free`, `opencode/big-pickle`.
 
 ## The settings page
 
@@ -16,6 +21,7 @@ Then **Providers → Our Free Model → Sign in**: the free method asks for noth
 
 | | |
 | --- | --- |
+| EAC | on/off |
 | OpenCode | on/off, its base address, the client version, *send OpenCode's own tool set*, *follow the newest client version* |
 | Kilo | on/off, its base address |
 | Shared | one turn's timeout, how many turns at once |
@@ -26,10 +32,17 @@ Saving writes this plugin's options and reloads the provider, so the next turn g
 
 | Lane | Today | How |
 | --- | --- | --- |
+| `eac/…` | 13 models, incl. `moonshotai/kimi-k3.1-pro`, `mistralai/mistral-large-4-1t-a52b` | HMAC-signed requests, plus the account's GitHub token |
 | `kilo/…` | 12 models Kilo marks `isFree`, incl. `kilo-auto/free` | plain OpenAI-compatible, no fingerprint |
 | `opencode/…` | 11 models OpenCode prices at 0, incl. `big-pickle`, `beam-free` | OpenCode's own client shape |
 
 Kilo says its free pool may be logged and used to improve the model, so nothing sensitive belongs there; those models carry a `may log prompts` tag.
+
+## The EAC lane
+
+EAC's gateway is an IP literal behind a private Caddy root, so it is reached with `https.request` and that root pinned in `eac.mjs` — `fetch` can't be given a `ca`, and `NODE_EXTRA_CA_CERTS` would widen the trust store for every other lane too. Each request carries an HMAC of the method, path and SHA-256 of its body (`sign()` in `eac.mjs`), keyed by the sealed secret; a turn also carries `x-ofm-user`, the GitHub token the sign-in kept. The listing is public and needs no token, so the models show up before you sign in — a turn without one answers 401 with a note pointing at the sign-in.
+
+The sign-in itself is the gateway's: `GET /auth/github/start?link=…` mints a ticket and redirects to GitHub, `GET /auth/poll?link=…&retain=1` answers `pending` until the account has starred the repository, then `ok` with the token, and `/auth/ack` confirms it once.
 
 ## The OpenCode lane's client shape
 
@@ -45,7 +58,7 @@ OpenCode's free tier fingerprints requests and answers anything else with `429 F
 
 ## Provenance
 
-`prompt.txt` and `tools.json` are copied verbatim from `dsh-our-free-model`'s `src/o2a/assets/` (MIT, © Ebony-Vinyl), which generates them from `sst/opencode` v2.2.3 (MIT). The request shape, session-id format and trace headers follow that project's `src/o2a/`; the Kilo lane follows its `src/kilo.js`. Do not hand-edit the two assets.
+`eac.mjs` carries the sealed credential `dsh-our-free-model` ships (`src/vault.js`'s seal, opened at build time) and its gateway's root CA (`src/eac.js`). `prompt.txt` and `tools.json` are copied verbatim from `dsh-our-free-model`'s `src/o2a/assets/` (MIT, © Ebony-Vinyl), which generates them from `sst/opencode` v2.2.3 (MIT). The request shape, session-id format and trace headers follow that project's `src/o2a/`; the Kilo lane follows its `src/kilo.js`. Do not hand-edit the two assets.
 
 ## Test
 

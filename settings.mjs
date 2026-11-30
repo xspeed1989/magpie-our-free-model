@@ -17,11 +17,11 @@ export const BASE = {
   maxConcurrency: 2,
 };
 
-export const SWITCHES = ["opencodeOn", "kiloOn", "tools", "latestVersion"];
+export const SWITCHES = ["opencodeOn", "kiloOn", "eacOn", "tools", "latestVersion"];
 
 /** What is in force with nothing saved: both lanes on, OpenCode's own client shape. */
 export function defaults() {
-  return { ...BASE, opencodeOn: true, kiloOn: true, tools: true, latestVersion: true };
+  return { ...BASE, opencodeOn: true, kiloOn: true, eacOn: true, tools: true, latestVersion: true };
 }
 
 const boolean = (value) => (typeof value === "boolean" ? value : undefined);

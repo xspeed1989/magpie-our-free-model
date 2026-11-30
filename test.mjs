@@ -117,14 +117,18 @@ test("the plugin loads as one provider with a keyless sign-in", async () => {
   const hooks = await OurFreeModel(input, {});
   assert.equal(hooks.id, "our-free-model");
   assert.equal(hooks.auth.provider, "our-free-model");
-  assert.equal(hooks.auth.methods.length, 1);
-  assert.equal(hooks.auth.methods[0].keyless, true);
-  assert.deepEqual(await hooks.auth.methods[0].authorize(), { type: "success", key: "public" });
+  const keyless = hooks.auth.methods.find((m) => m.keyless === true);
+  assert.ok(keyless, "a keyless method is offered");
+  assert.deepEqual(await keyless.authorize(), { type: "success", key: "public" });
+  // EAC asks for a GitHub sign-in: a page to open, then a token kept as both ends
+  const login = hooks.auth.methods.find((m) => m.type === "oauth");
+  assert.ok(login, "EAC's sign-in is offered");
+  assert.match(login.label, /GitHub/);
   assert.equal(hooks.provider.id, "our-free-model");
 });
 
 test("a lane switched off is not listed", async () => {
-  const listed = await models({ kiloOn: false }, AbortSignal.timeout(20000));
+  const listed = await models({ kiloOn: false, eacOn: false }, AbortSignal.timeout(20000));
   assert.ok(Object.keys(listed).every((key) => key.startsWith("opencode/")), Object.keys(listed).join(" "));
 });
 

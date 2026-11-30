@@ -20,7 +20,8 @@
     "page/style.css",
     "page/icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "eac.mjs"
   ],
   "keywords": [
     "magpie",
@@ -60,6 +61,7 @@
       "maxConcurrency": 2,
       "opencodeOn": true,
       "kiloOn": true,
+      "eacOn": true,
       "tools": true,
       "latestVersion": true
     }

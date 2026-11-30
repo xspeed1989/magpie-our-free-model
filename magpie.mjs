@@ -1,22 +1,25 @@
 /**
- * Our Free Model: one provider, two keyless lanes behind it.
+ * Our Free Model: one provider, three keyless lanes behind it.
  *
- * OpenCode's public gateway and Kilo's free pool both serve free models to
- * anyone with no account, and both are reached from here as one Magpie provider,
- * `our-free-model`. A model carries the lane it is served from as its id prefix
- * (`opencode/…`, `kilo/…`), so a request says which lane to send it to without
- * asking Magpie to route by anything else.
+ * EAC, Kilo's free pool and OpenCode's public gateway all serve free models,
+ * and each is reached from here as one Magpie provider, `our-free-model`. A
+ * model carries its lane as its id prefix (`eac/…`, `kilo/…`, `opencode/…`), so
+ * a request says which lane to send it to without asking Magpie to route by
+ * anything else.
  *
- * The addresses, the client version and the switches all come from the plugin's
- * settings page (`page/index.html`), which saves them as this plugin's options
- * (settings.mjs). A save reloads the provider, so the next turn obeys it.
+ * EAC is the one that asks for a GitHub sign-in: a star on the repository the
+ * gateway names. The other two answer anyone. The addresses, the switches and
+ * the client version come from the plugin's settings page (`page/index.html`),
+ * which saves them as this plugin's options (settings.mjs); a save reloads the
+ * provider, so the next turn obeys it.
  */
+import { eacLane, loginPage, loginStart, mintLink, model as eacModel, waitForSignIn } from "./eac.mjs";
 import { kiloLane, model as kiloModel, notFree } from "./kilo.mjs";
 import { opencodeLane, model as opencodeModel } from "./opencode.mjs";
 import { clean } from "./settings.mjs";
 
 export const PROVIDER = "our-free-model";
-export const LANES = ["opencode", "kilo"];
+export const LANES = ["eac", "kilo", "opencode"];
 const SEP = "/";
 
 const SDK = "@ai-sdk/openai-compatible";
@@ -35,18 +38,26 @@ export function laneOf(key, fallback) {
 
 const json = (status, error) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
 
-/** The lanes, with the settings in force. */
-const lanesOf = (settings) => ({ opencode: opencodeLane(settings), kilo: kiloLane(settings) });
+/** A lane's row-to-model map, by lane. */
+const rowOf = (lane) => (lane === "kilo" ? kiloModel : lane === "eac" ? eacModel : opencodeModel);
+
+/** The lanes, with the settings in force. EAC needs the account's token, when there is one. */
+const lanesOf = (settings, userToken) => ({
+  eac: eacLane({ userToken, timeoutMs: settings.timeoutMs }),
+  kilo: kiloLane(settings),
+  opencode: opencodeLane(settings),
+});
 
 /**
  * The listing, as Magpie model entries.
  *
- * A lane that can't be reached is left out and the other still lists: a spent
- * OpenCode allowance must not take the Kilo models off the provider with it.
+ * A lane that can't be reached is left out and the others still list: a spent
+ * OpenCode allowance must not take the other lanes' models off the provider
+ * with it.
  */
-export async function models(settings = {}, signal) {
+export async function models(settings = {}, signal, userToken) {
   const current = clean(settings);
-  const lanes = lanesOf(current);
+  const lanes = lanesOf(current, userToken);
   const wanted = LANES.filter((lane) => current[`${lane}On`]);
   const listed = await Promise.allSettled(wanted.map((lane) => lanes[lane].models({ signal })));
   const out = {};
@@ -54,7 +65,7 @@ export async function models(settings = {}, signal) {
     const got = listed[at];
     if (got.status !== "fulfilled") return;
     for (const [id, row] of got.value) {
-      const entry = lane === "kilo" ? kiloModel(row, PROVIDER) : opencodeModel(row, PROVIDER);
+      const entry = rowOf(lane)(row, PROVIDER);
       if (!entry) continue;
       entry.api.id = keyOf(lane, id);
       out[entry.api.id] = entry;
@@ -94,16 +105,45 @@ export default async function OurFreeModel(input = {}, options = {}) {
             return { type: "success", key: "public" };
           },
         },
+        {
+          type: "oauth",
+          label: "EAC（GitHub 登录 + Star 解锁）",
+          labels: { zh: "EAC（GitHub 登录 + Star 解锁）", "zh-TW": "EAC（GitHub 登入 + Star 解鎖）", ja: "EAC（GitHub ログイン + Star で解除）", de: "EAC (GitHub-Anmeldung + Stern)" },
+          /**
+           * The page Magpie opens is the gateway's own sign-in start; this
+           * waits there until the account has starred the repository, then
+           * hands the token over as the account's access and refresh. It is
+           * not a token that expires, so the same value renews it.
+           */
+          async authorize(_inputs, { signal } = {}) {
+            const link = mintLink();
+            // registered before the page opens, so the first poll of a slow
+            // browser reads "pending" rather than "no such link"
+            await loginStart(link, { signal });
+            return {
+              url: loginPage(link),
+              instructions: "用 GitHub 登录，并给网关要求的仓库点 Star；登录页停下后回到这里等它自己完成。",
+              method: "callback",
+              async callback(_code, { signal: waited } = {}) {
+                const stop = waited ?? signal;
+                const account = await waitForSignIn(link, { signal: stop });
+                return { type: "success", refresh: account.token, access: account.token, login: account.login, link };
+              },
+            };
+          },
+        },
       ],
       async loader(getAuth) {
         const auth = await getAuth();
         if (!auth) return {};
-        if (auth.type !== "api") throw new Error("Sign in to Our Free Model again.");
-        const lanes = lanesOf(settings);
+        if (auth.type !== "api" && auth.type !== "oauth") throw new Error("Sign in to Our Free Model again.");
+        const userToken = auth.type === "oauth" ? (auth.access ?? auth.refresh) : undefined;
+        const lanes = lanesOf(settings, userToken);
         return {
           baseURL: `${settings.opencodeBase}/inference/openai/v1`,
-          apiKey: "public",
-          async fetch(request, init) {
+          apiKey: auth.type === "api" ? (auth.key ?? "public") : "public",
+          // magpie hands the fetch a url, not a Request: the body is the string it built
+          async fetch(_url, init) {
             const signal = init?.signal ?? undefined;
             if ((init?.method ?? "GET").toUpperCase() !== "POST") {
               return json(405, { message: "Only chat completions are sent from here.", type: "invalid_request_error" });
@@ -121,6 +161,7 @@ export default async function OurFreeModel(input = {}, options = {}) {
               return json(400, { message: `The ${lane} lane is switched off on the plugin's settings page.`, type: "invalid_request_error" });
             }
             body.model = id;
+            if (lane === "eac") return lanes.eac.send(body, { signal });
             if (lane === "opencode") return lanes.opencode.send(body, { signal, directory: input?.directory });
             const free = await lanes.kilo.models({ signal }).catch(() => new Map());
             if (free.size && !free.has(id)) return notFree(id, free);
@@ -134,8 +175,9 @@ export default async function OurFreeModel(input = {}, options = {}) {
     },
     provider: {
       id: PROVIDER,
-      async models(provider, { signal } = {}) {
-        const listed = await models(settings, signal);
+      async models(provider, { signal, auth } = {}) {
+        const userToken = auth?.type === "oauth" ? (auth.access ?? auth.refresh) : undefined;
+        const listed = await models(settings, signal, userToken);
         return Object.keys(listed).length ? listed : provider.models;
       },
     },

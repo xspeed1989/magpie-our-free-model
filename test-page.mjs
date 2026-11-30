@@ -60,3 +60,21 @@ test("a model on neither lane is a 404, not the account's refusal", async () => 
   const answer = await send({ model: "nonsense-model", stream: false, messages: [{ role: "user", content: "hi" }] });
   assert.ok([404, 429, 502].includes(answer.status), `status ${answer.status}`);
 });
+
+test("EAC's lane is signed, and its listing needs no sign-in", async () => {
+  const { sign, freeListing, eacLane } = await import("./eac.mjs");
+  const { createHash, createHmac } = await import("node:crypto");
+  const got = sign("secret", { method: "POST", path: "/eac/v1/chat/completions", body: "{}" }, 1700000000000);
+  // the wire format the gateway validates, recomputed here by hand
+  const digest = createHash("sha256").update("{}", "utf8").digest("hex");
+  assert.equal(got["x-ofm-timestamp"], "1700000000000");
+  assert.equal(got["x-ofm-signature"], createHmac("sha256", "secret").update(`1700000000000\nPOST\n/eac/v1/chat/completions\n${digest}`, "utf8").digest("hex"));
+
+  const rows = await freeListing({ signal: AbortSignal.timeout(20000) });
+  assert.ok(rows.size >= 10, `EAC lists its models: ${rows.size}`);
+
+  // a turn with no GitHub token is the gateway's 401, said as something to do
+  const answer = await eacLane({}).send({ model: "poolside/laguna-xs-2.1", stream: false, messages: [{ role: "user", content: "hi" }] }, { signal: AbortSignal.timeout(20000) });
+  assert.equal(answer.status, 401);
+  assert.match(await answer.text(), /GitHub sign-in/);
+});
