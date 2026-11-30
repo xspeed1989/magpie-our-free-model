@@ -292,22 +292,10 @@ export const PROVIDER = "our-free-model-opencode";
 
 export function opencodeLane({ input, options = {} } = {}) {
   const base = String(options.opencodeBase ?? BASE).replace(/\/+$/, "");
-  const versionURL = options.versionURL === undefined && options.opencodeVersion === undefined ? VERSION_URL : undefined;
   let version = String(options.opencodeVersion ?? VERSION);
   let versionAt = -Infinity;
   let asking;
   const concurrency = Number(options.maxConcurrency ?? 2);
-
-  async function currentVersion() {
-    if (!versionURL || Date.now() - versionAt < VERSION_EVERY) return version;
-    asking ??= latestVersion(versionURL, version).then((found) => {
-      version = found;
-      versionAt = Date.now();
-      asking = undefined;
-      return version;
-    });
-    return asking;
-  }
 
   const switchOn = (key, fallback) => {
     try {
@@ -317,6 +305,19 @@ export function opencodeLane({ input, options = {} } = {}) {
       return fallback;
     }
   };
+
+  // Asked of the plugin's own switch, read per request: off pins the version
+  // package.json / Options names, on follows OpenCode's updater.
+  async function currentVersion() {
+    if (!switchOn("latest-version", true) || Date.now() - versionAt < VERSION_EVERY) return version;
+    asking ??= latestVersion(VERSION_URL, version).then((found) => {
+      version = found;
+      versionAt = Date.now();
+      asking = undefined;
+      return version;
+    });
+    return asking;
+  }
 
   return {
     id: PROVIDER,
