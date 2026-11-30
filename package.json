@@ -1,7 +1,7 @@
 {
   "name": "magpie-our-free-model",
-  "version": "0.2.0",
-  "description": "Our Free Model: two keyless free lanes in Magpie — OpenCode's public gateway and Kilo's free pool — with a settings page. No account, no key.",
+  "version": "0.3.0",
+  "description": "Three free lanes in Magpie, keyless: EAC's co-paid gateway (GitHub + star), Kilo's free pool, OpenCode's public gateway.",
   "type": "module",
   "main": "./magpie.mjs",
   "exports": {
