@@ -134,20 +134,6 @@ function textOf(content) {
   return content.map((part) => (typeof part === "string" ? part : (part?.text ?? ""))).join("");
 }
 
-function statedDirectory(body, protocol) {
-  const system =
-    protocol === "anthropic"
-      ? textOf(body.system)
-      : Array.isArray(body.messages ?? body.input)
-        ? (body.messages ?? body.input)
-            .filter((message) => SYSTEM_ROLES.includes(message?.role))
-            .map((message) => textOf(message.content))
-            .join("\n")
-        : "";
-  const found = /Working directory: ([^\n<]+)/.exec(system);
-  return found ? found[1].trim() : undefined;
-}
-
 /** The environment block the client appends to its system message. */
 export function environment(directory, model, platform = process.platform) {
   const date = new Date().toUTCString().slice(0, 16).replace(",", "");
@@ -258,8 +244,12 @@ export function shapeTools(body, protocol) {
   return new Set(kept.map((tool) => nameOf(tool, protocol)));
 }
 
+const LISTING = "/v1/models";
+const LISTING_TIMEOUT = 15000;
+const RELIST_AFTER = 60_000;
+
 const LIMIT_NOTE =
-  " — OpenCode's free tier serves its own client from this address and turns away requests it reads as another agent's, with the same 429 a spent allowance gives. Nothing is spent on this account. Use the Kilo lane for the same models, keyless, or sign in to OpenCode in Magpie to use a paid plan.";
+  " — OpenCode's free tier serves its own client from this address and turns away requests it reads as another agent's, with the same 429 a spent allowance gives. Nothing is spent on this account. Switch this model to the Kilo lane in the plugin's settings page for the same kind of models, keyless.";
 
 /** Add what a 429 here means, so it isn't read as a spent quota. */
 export async function limitSaid(response) {
@@ -281,35 +271,84 @@ export async function limitSaid(response) {
   return as(JSON.stringify(value));
 }
 
-/**
- * The OpenCode lane as Magpie loads it.
- *
- * `options` come from the plugin's package.json / Plugins-page Options editor.
- * `input.magpie.option(key)` reads the switches the provider row shows; they are
- * read per request, so flipping one needs no restart.
- */
-export const PROVIDER = "our-free-model-opencode";
+/** One of OpenCode's rows as a Magpie model: free ones only, by its own price. */
+export function model(row, providerID) {
+  const free = row?.cost?.text?.input?.price === 0 && row?.cost?.text?.output?.price === 0;
+  if (!free || typeof row?.id !== "string" || row.id === "__proto__") return undefined;
+  const inputs = row.modalities?.input ?? ["text"];
+  const outputs = row.modalities?.output ?? ["text"];
+  const kinds = ["text", "image", "audio", "video", "pdf"];
+  const modalities = (values) =>
+    Object.fromEntries(kinds.map((kind) => [kind, values.some((value) => value === kind || String(value).startsWith(`${kind}/`))]));
+  const caps = row.capabilities ?? {};
+  return {
+    id: row.id,
+    providerID,
+    name: row.name ?? row.id,
+    api: { id: row.id, npm: SDK.chat },
+    limit: { context: Number(row.limit?.context) || 32768, output: Number(row.limit?.output) || 8192 },
+    capabilities: {
+      temperature: caps.temperature !== false,
+      reasoning: caps.reasoning?.supported === true,
+      // 12 of OpenCode's 13 take tools; Jev is a decision model and doesn't
+      toolcall: caps.tools?.supported === true,
+      attachment: inputs.some((value) => value !== "text"),
+      input: modalities(inputs),
+      output: modalities(outputs),
+      interleaved: false,
+    },
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+    variants: {},
+    options: {},
+    headers: {},
+    status: "active",
+    free: true,
+  };
+}
 
-export function opencodeLane({ input, options = {} } = {}) {
-  const base = String(options.opencodeBase ?? BASE).replace(/\/+$/, "");
-  let version = String(options.opencodeVersion ?? VERSION);
+/** OpenCode's free models, as a Map id → row. */
+export async function freeListing(base = BASE, { signal } = {}) {
+  const timeout = AbortSignal.timeout(LISTING_TIMEOUT);
+  const response = await fetch(`${base}/inference${LISTING}`, {
+    headers: { "user-agent": userAgent(VERSION), authorization: `Bearer ${ANONYMOUS}`, "x-opencode-client": "cli" },
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    redirect: "error",
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`OpenCode's model list answered HTTP ${response.status}`);
+  }
+  const body = await response.json();
+  const rows = new Map();
+  for (const row of Array.isArray(body?.data) ? body.data : []) {
+    const entry = model(row, "");
+    if (entry) rows.set(entry.id, row);
+  }
+  return rows;
+}
+
+/**
+ * The OpenCode lane: its free model list, and one turn sent as its client's.
+ *
+ * `settings` is what the plugin's settings page keeps: the base address, the
+ * client version, and the two switches. They are read per request — the page
+ * writes them, the next turn obeys.
+ */
+export function opencodeLane(settings = {}) {
+  const base = String(settings.opencodeBase ?? BASE).replace(/\/+$/, "");
+  let version = String(settings.opencodeVersion ?? VERSION);
   let versionAt = -Infinity;
   let asking;
-  const concurrency = Number(options.maxConcurrency ?? 2);
+  let known = new Map();
+  let listedAt = 0;
+  let listing;
 
-  const switchOn = (key, fallback) => {
-    try {
-      const own = input?.magpie?.option?.(PROVIDER, key);
-      return typeof own === "boolean" ? own : fallback;
-    } catch {
-      return fallback;
-    }
-  };
+  const on = (key, fallback) => (typeof settings[key] === "boolean" ? settings[key] : fallback);
 
-  // Asked of the plugin's own switch, read per request: off pins the version
-  // package.json / Options names, on follows OpenCode's updater.
+  // Asked of the settings page's switch, read per request: off pins the version
+  // the page names, on follows OpenCode's updater.
   async function currentVersion() {
-    if (!switchOn("latest-version", true) || Date.now() - versionAt < VERSION_EVERY) return version;
+    if (!on("latestVersion", true) || Date.now() - versionAt < VERSION_EVERY) return version;
     asking ??= latestVersion(VERSION_URL, version).then((found) => {
       version = found;
       versionAt = Date.now();
@@ -320,116 +359,51 @@ export function opencodeLane({ input, options = {} } = {}) {
   }
 
   return {
-    id: PROVIDER,
-    async config(config) {
-      config.provider ??= {};
-      config.provider[PROVIDER] ??= {
-        name: "OpenCode Free (keyless)",
-        npm: SDK.chat,
-        api: `${base}/inference/openai/v1`,
-        models: {},
-      };
+    id: "opencode",
+    base,
+    async models({ signal } = {}) {
+      if (known.size && Date.now() - listedAt < RELIST_AFTER) return known;
+      listing ??= freeListing(base, { signal })
+        .then((rows) => {
+          known = rows;
+          listedAt = Date.now();
+          listing = undefined;
+          return rows;
+        })
+        .catch((error) => {
+          listing = undefined;
+          if (known.size) return known;
+          throw error;
+        });
+      return listing;
     },
-    auth: {
-      provider: PROVIDER,
-      icon: "https://opencode.ai/favicon-v3.ico",
-      maxConcurrency: concurrency,
-      options: [
-        {
-          key: "tools",
-          label: "Send OpenCode's own tool set",
-          default: true,
-          labels: { zh: "发送 OpenCode 官方工具集", "zh-TW": "傳送 OpenCode 官方工具集", ja: "OpenCode 公式ツールセットを送る", de: "OpenCodes eigenen Toolsatz senden" },
-          description: "The free tier compares tool definitions; the official 13 are sent in your agent's place, so your agent's own tools are not offered on this lane.",
-          descriptions: {
-            zh: "免费层会比对工具定义：用官方 13 个工具替换你的 agent 工具，因此本车道不提供 agent 自己的工具。",
-            "zh-TW": "免費層會比對工具定義：用官方 13 個工具取代你的 agent 工具，因此本車道不提供 agent 自己的工具。",
-            ja: "無料枠はツール定義を照合します。公式 13 個に置き換えるため、このレーンではエージェント自身のツールは使えません。",
-            de: "Die kostenlose Stufe vergleicht Tool-Definitionen: die offiziellen 13 ersetzen die des Agenten, dessen eigene Tools fehlen auf dieser Strecke.",
-          },
-        },
-        {
-          key: "latest-version",
-          label: "Report the newest OpenCode version",
-          description: "Ask OpenCode's updater for its newest client version, so the User-Agent matches the client the tier expects today.",
-          labels: { zh: "报告最新的 OpenCode 版本", "zh-TW": "回報最新的 OpenCode 版本", ja: "最新の OpenCode バージョンを名乗る", de: "Neueste OpenCode-Version melden" },
-          descriptions: {
-            zh: "向 OpenCode 的更新接口询问最新客户端版本，使 User-Agent 与今天的客户端一致。",
-            "zh-TW": "向 OpenCode 的更新介面詢問最新用戶端版本，使 User-Agent 與今天的用戶端一致。",
-            ja: "OpenCode の更新 API に最新クライアント版を問い合わせ、User-Agent を今日のクライアントに合わせます。",
-            de: "Fragt bei OpenCodes Updater nach der neuesten Client-Version, damit der User-Agent zum heutigen Client passt.",
-          },
-        },
-      ],
-      methods: [
-        {
-          type: "api",
-          keyless: true,
-          label: "OpenCode 免密免费（无 Key，直接启用）",
-          labels: { zh: "OpenCode 免密免费（无 Key，直接启用）", "zh-TW": "OpenCode 免密免費（無 Key，直接啟用）", ja: "OpenCode 無鍵無料（キー不要）", de: "OpenCode kostenlos, ohne Schlüssel" },
-          placeholder: "public",
-          async authorize() {
-            return { type: "success", key: ANONYMOUS };
-          },
-        },
-      ],
-      async loader(getAuth) {
-        const auth = await getAuth();
-        if (!auth) return {};
-        if (auth.type !== "api" || !auth.key) throw new Error("Sign in to the OpenCode free lane again.");
-        return {
-          baseURL: `${base}/inference/openai/v1`,
-          apiKey: ANONYMOUS,
-          async fetch(request, init) {
-            const outgoing = new Request(request, init);
-            const protocol = Object.keys(PATHS).find((key) => outgoing.url.endsWith(PATHS[key]));
-            if (!protocol || outgoing.method !== "POST") throw new Error("Unsupported OpenCode endpoint or method");
-            outgoing.signal.throwIfAborted();
-            const body = await outgoing.json();
-            if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected a JSON request object");
-            const given = outgoing.headers;
-            const directory = statedDirectory(body, protocol) ?? input?.directory ?? homedir();
-            const declared = switchOn("tools", true) ? shapeTools(body, protocol) : undefined;
-            addSystemPrompt(body, protocol, { model: body.model, directory, toolNames: declared });
-            if (protocol === "chat") body.stream_options = { ...body.stream_options, include_usage: true };
-            const session = sessionID(given, body);
-            const trace = traceHeaders(session);
-            // Only what the client sends, in its order: a caller's own header is
-            // what the tier reads to tell the request apart.
-            const headers = new Headers();
-            headers.set("content-type", "application/json");
-            if (protocol !== "anthropic") headers.set("authorization", `Bearer ${ANONYMOUS}`);
-            headers.set("user-agent", userAgent(await currentVersion()));
-            headers.set("b3", trace.b3);
-            headers.set("traceparent", trace.traceparent);
-            headers.set("x-opencode-client", "cli");
-            headers.set("x-opencode-project", given.get("x-opencode-project") || projectID(input?.project?.id ?? directory));
-            headers.set("x-opencode-session", session);
-            headers.set("x-opencode-session-id", session);
-            headers.set("x-session-affinity", session);
-            headers.set("x-session-id", session);
-            if (protocol === "anthropic") {
-              headers.set("x-api-key", ANONYMOUS);
-              headers.set("anthropic-version", given.get("anthropic-version") || "2023-06-01");
-              if (given.get("anthropic-beta")) headers.set("anthropic-beta", given.get("anthropic-beta"));
-            }
-            const upstream = base === BASE ? GATEWAY[protocol] : "";
-            const response = await fetch(`${base}${upstream}${PATHS[protocol]}`, {
-              method: "POST",
-              headers,
-              body: JSON.stringify(body),
-              signal: outgoing.signal,
-              redirect: "error",
-            });
-            return limitSaid(response);
-          },
-        };
-      },
-      async usage() {
-        return { plan: "OpenCode Free (keyless)", windows: [] };
-      },
+    async send(body, { signal, directory } = {}) {
+      const protocol = "chat";
+      const declared = on("tools", true) ? shapeTools(body, protocol) : undefined;
+      addSystemPrompt(body, protocol, { model: body.model, directory: directory ?? homedir(), toolNames: declared });
+      body.stream_options = { ...body.stream_options, include_usage: true };
+      const headers = new Headers();
+      const session = sessionID(headers, body);
+      const trace = traceHeaders(session);
+      headers.set("content-type", "application/json");
+      headers.set("authorization", `Bearer ${ANONYMOUS}`);
+      headers.set("user-agent", userAgent(await currentVersion()));
+      headers.set("b3", trace.b3);
+      headers.set("traceparent", trace.traceparent);
+      headers.set("x-opencode-client", "cli");
+      headers.set("x-opencode-project", projectID(directory ?? "global"));
+      headers.set("x-opencode-session", session);
+      headers.set("x-opencode-session-id", session);
+      headers.set("x-session-affinity", session);
+      headers.set("x-session-id", session);
+      const response = await fetch(`${base}${GATEWAY.chat}${PATHS.chat}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal,
+        redirect: "error",
+      });
+      return limitSaid(response);
     },
   };
 }
-
-export default opencodeLane;

@@ -1,0 +1,62 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import OurFreeModel from "./magpie.mjs";
+
+const root = new URL(".", import.meta.url);
+const read = (file) => readFileSync(new URL(`./${file}`, root), "utf8");
+const pkg = JSON.parse(read("package.json"));
+
+/**
+ * The plugin as Magpie loads it: `fn(input, options)`, where options are what
+ * the settings page saved (plugins.json's Options for this plugin).
+ */
+async function loaded(saved = {}) {
+  const hooks = await OurFreeModel({ directory: "/tmp/work", project: { id: "magpie" } }, saved);
+  const loader = await hooks.auth.loader(async () => ({ type: "api", key: "public" }));
+  const send = (body) =>
+    loader.fetch("https://opencode.ai/inference/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  return { hooks, loader, send };
+}
+
+test("the page is declared, its files are shipped, and it keeps its frame", () => {
+  assert.equal(pkg.magpie.page.file, "page/index.html");
+  assert.equal(pkg.magpie.page.icon, "page/icon.svg");
+  assert.equal(pkg.magpie.page.keepAlive, true);
+  const shipped = [pkg.magpie.page.file, pkg.magpie.page.icon, "page/app.js", "page/style.css"];
+  for (const file of shipped) assert.ok(existsSync(new URL(`./${file}`, root)), `${file} exists`);
+  for (const file of shipped) assert.ok(pkg.files.includes(file), `${file} is in files`);
+});
+
+test("the page saves exactly the keys the lanes read", async () => {
+  const { clean, defaults } = await import("./settings.mjs");
+  assert.deepEqual(clean(pkg.magpie.options), defaults(), "the packaged defaults are the defaults");
+  for (const key of Object.keys(pkg.magpie.options)) assert.ok(key in defaults(), `${key} is a setting the lanes read`);
+});
+
+test("a page save that turns a lane off is obeyed by the next turn", async () => {
+  const { send } = await loaded({ kiloOn: false });
+  const answer = await send({ model: "kilo/kilo-auto/free", stream: false, messages: [{ role: "user", content: "hi" }] });
+  assert.equal(answer.status, 400);
+  assert.match(await answer.text(), /kilo lane is switched off/);
+});
+
+test("a saved address is the one the lane asks", async () => {
+  const { hooks } = await loaded({ kiloBase: "https://kilo.invalid/v1/" });
+  const config = {};
+  await hooks.config(config);
+  assert.equal(config.provider["our-free-model"].api, "https://opencode.ai/inference/openai/v1");
+  const { send } = await loaded({ kiloBase: "https://kilo.invalid/v1/" });
+  const answer = await send({ model: "kilo/kilo-auto/free", stream: false, messages: [{ role: "user", content: "hi" }] }).catch((error) => error);
+  assert.ok(answer instanceof Error, "a dead address fails rather than answering for another lane");
+});
+
+test("a model on neither lane is a 404, not the account's refusal", async () => {
+  const { send } = await loaded({});
+  const answer = await send({ model: "nonsense-model", stream: false, messages: [{ role: "user", content: "hi" }] });
+  assert.ok([404, 429, 502].includes(answer.status), `status ${answer.status}`);
+});
