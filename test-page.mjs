@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import OurFreeModel from "./magpie.mjs";
 
 const root = new URL(".", import.meta.url);
@@ -77,4 +79,31 @@ test("EAC's lane is signed, and its listing needs no sign-in", async () => {
   const answer = await eacLane({}).send({ model: "poolside/laguna-xs-2.1", stream: false, messages: [{ role: "user", content: "hi" }] }, { signal: AbortSignal.timeout(20000) });
   assert.equal(answer.status, 401);
   assert.match(await answer.text(), /GitHub sign-in/);
+});
+
+test("a GitHub token kept by the plugin outlives either sign-in", async () => {
+  const { readToken, writeToken, forgetToken } = await import("./eac.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "ofm-"));
+  const file = join(dir, "eac.json");
+  assert.equal(readToken(file), null);
+  writeToken({ token: "t0ken", login: "someone" }, file);
+  assert.deepEqual(readToken(file), { token: "t0ken", login: "someone" });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  forgetToken(file);
+  assert.equal(readToken(file), null);
+
+  // magpie holds one account per provider: the keyless sign-in and the EAC
+  // one replace each other there, so the lane reads its token from this file
+  const { default: ourFree } = await import("./magpie.mjs");
+  const hooks = await ourFree({ directory: dir }, {});
+  const before = await hooks.auth.loader(async () => ({ type: "api", key: "public" }));
+  const unsigned = await before.fetch("https://x/y", {
+    method: "POST",
+    body: JSON.stringify({ model: "eac/poolside/laguna-xs-2.1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+  });
+  assert.equal(unsigned.status, 401);
+  process.env.XDG_DATA_HOME = dir;
+  writeToken({ token: "kept", login: "someone" }, join(dir, "our-free-model", "eac.json"));
+  const { readToken: read } = await import("./eac.mjs");
+  assert.deepEqual(read(), { token: "kept", login: "someone" }, `read back from ${join(dir, "our-free-model", "eac.json")}`);
 });

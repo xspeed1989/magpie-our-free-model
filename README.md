@@ -13,6 +13,8 @@ Then **Providers → Our Free Model → Sign in**, and pick one:
 - **免密免费（无 Key，直接启用）** — asks for nothing, done at once. Kilo and OpenCode answer anyone.
 - **EAC（GitHub 登录 + Star 解锁）** — opens the gateway's GitHub sign-in; authorize it, star the repository it names, and the sign-in finishes on its own. EAC's models need this token on every turn.
 
+Both sign-ins can be in use at once: the GitHub token is kept in the plugin's own file (`$XDG_DATA_HOME/our-free-model/eac.json`, mode 600), because magpie keeps one account per provider and either sign-in would replace the other's there. So the keyless method can be signed in to again without losing EAC, and turning EAC off is the switch, not a sign-out.
+
 One provider, `our-free-model`, serves all three; each model names its lane in its id — `eac/moonshotai/kimi-k3.1-pro`, `kilo/kilo-auto/free`, `opencode/big-pickle`.
 
 ## The settings page

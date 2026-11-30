@@ -10,7 +10,10 @@
  * the models it names are exactly what a signed-in account may use.
  */
 import crypto from "node:crypto";
+import fs from "node:fs";
 import https from "node:https";
+import os from "node:os";
+import path from "node:path";
 import tls from "node:tls";
 import { Readable } from "node:stream";
 
@@ -42,6 +45,44 @@ pdcwCgYIKoZIzj0EAwIDSAAwRQIgB1EAFZem1xf2xoFw5f19GJtap/agoZQsNC/L
 const LISTING_TIMEOUT = 15000;
 /** A gate path is a link the gateway minted; anything else is a typo. */
 const LINK = /^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * Where the signed-in account's token is kept: the plugin's own file, not
+ * magpie's account for the provider. One provider has one account in magpie,
+ * so a token kept there is lost the moment the keyless method is signed in to
+ * again (or the other way round) — and the two lanes are meant to be usable
+ * side by side.
+ */
+export function tokenPath() {
+  const data = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  return path.join(data, "our-free-model", "eac.json");
+}
+
+/** The kept token and account, or null when nobody is signed in. */
+export function readToken(file = tokenPath()) {
+  try {
+    const held = JSON.parse(fs.readFileSync(file, "utf8"));
+    return typeof held?.token === "string" && held.token !== "" ? { token: held.token, login: String(held.login ?? "") } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep a token, so the lane works whatever magpie has signed in to. */
+export function writeToken({ token, login = "" }, file = tokenPath()) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify({ token, login, at: Date.now() }), { mode: 0o600 });
+  return { token, login };
+}
+
+/** Sign out: the next turn to EAC says to sign in again. */
+export function forgetToken(file = tokenPath()) {
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    // already gone
+  }
+}
 
 /** One gateway request's signature: `<ts>\n<METHOD>\n<path>\n<sha256(body)>`. */
 export function sign(secret, { method, path, body = "" }, now = Date.now()) {

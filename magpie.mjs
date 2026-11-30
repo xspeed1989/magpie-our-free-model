@@ -13,7 +13,7 @@
  * which saves them as this plugin's options (settings.mjs); a save reloads the
  * provider, so the next turn obeys it.
  */
-import { eacLane, loginPage, loginStart, mintLink, model as eacModel, waitForSignIn } from "./eac.mjs";
+import { eacLane, loginPage, loginStart, mintLink, model as eacModel, readToken, waitForSignIn, writeToken } from "./eac.mjs";
 import { kiloLane, model as kiloModel, notFree } from "./kilo.mjs";
 import { opencodeLane, model as opencodeModel } from "./opencode.mjs";
 import { clean } from "./settings.mjs";
@@ -127,6 +127,11 @@ export default async function OurFreeModel(input = {}, options = {}) {
               async callback(_code, { signal: waited } = {}) {
                 const stop = waited ?? signal;
                 const account = await waitForSignIn(link, { signal: stop });
+                // Kept in the plugin's own file as well: magpie holds one
+                // account per provider, so this sign-in and the keyless one
+                // would otherwise replace each other, and the settings page
+                // is where both switches live.
+                writeToken(account);
                 return { type: "success", refresh: account.token, access: account.token, login: account.login, link };
               },
             };
@@ -137,7 +142,9 @@ export default async function OurFreeModel(input = {}, options = {}) {
         const auth = await getAuth();
         if (!auth) return {};
         if (auth.type !== "api" && auth.type !== "oauth") throw new Error("Sign in to Our Free Model again.");
-        const userToken = auth.type === "oauth" ? (auth.access ?? auth.refresh) : undefined;
+        // The GitHub token comes from the plugin's own file: magpie's account
+        // for the provider is whichever of the two sign-ins came last.
+        const userToken = readToken()?.token ?? (auth.type === "oauth" ? (auth.access ?? auth.refresh) : undefined);
         const lanes = lanesOf(settings, userToken);
         return {
           baseURL: `${settings.opencodeBase}/inference/openai/v1`,
@@ -176,7 +183,7 @@ export default async function OurFreeModel(input = {}, options = {}) {
     provider: {
       id: PROVIDER,
       async models(provider, { signal, auth } = {}) {
-        const userToken = auth?.type === "oauth" ? (auth.access ?? auth.refresh) : undefined;
+        const userToken = readToken()?.token ?? (auth?.type === "oauth" ? (auth.access ?? auth.refresh) : undefined);
         const listed = await models(settings, signal, userToken);
         return Object.keys(listed).length ? listed : provider.models;
       },
